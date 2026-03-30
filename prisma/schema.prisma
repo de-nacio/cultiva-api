@@ -1,0 +1,305 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ────────────────────────────────────────────────────
+enum UserRole {
+  OWNER
+  MANAGER
+  TECHNICIAN
+  OPERATOR
+}
+
+enum ActivityType {
+  PLANTING
+  FERTILIZING
+  SPRAYING
+  IRRIGATION
+  HARVEST
+  SOIL_ANALYSIS
+  OBSERVATION
+  MAINTENANCE
+  OTHER
+}
+
+enum CropType {
+  SOY
+  CORN
+  COTTON
+  SUGARCANE
+  COFFEE
+  WHEAT
+  RICE
+  BEANS
+  CATTLE
+  OTHER
+}
+
+enum SyncStatus {
+  PENDING
+  SYNCED
+  CONFLICT
+  ERROR
+}
+
+enum AlertSeverity {
+  INFO
+  WARNING
+  DANGER
+}
+
+enum InputCategory {
+  PESTICIDE
+  FERTILIZER
+  SEED
+  FUEL
+  OTHER
+}
+
+enum CycleStatus {
+  ACTIVE
+  HARVESTED
+  FAILED
+}
+
+enum FinancialType {
+  INCOME
+  EXPENSE
+}
+
+// ─── Farm ─────────────────────────────────────────────────────
+model Farm {
+  id           String    @id @default(uuid())
+  name         String
+  document     String    @unique       // CNPJ ou CPF
+  car          String?                 // Cadastro Ambiental Rural
+  totalArea    Float                   // hectares
+  city         String
+  state        String
+  latitude     Float?
+  longitude    Float?
+  cropTypes    CropType[]
+  active       Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  users        User[]
+  fields       Field[]
+  activities   Activity[]
+  inputs       Input[]
+  financials   FinancialEntry[]
+  alerts       Alert[]
+  aiSessions   AiChatSession[]
+
+  @@map("farms")
+}
+
+// ─── User ─────────────────────────────────────────────────────
+model User {
+  id           String    @id @default(uuid())
+  name         String
+  email        String    @unique
+  password     String
+  role         UserRole  @default(OPERATOR)
+  phone        String?
+  avatar       String?
+  active       Boolean   @default(true)
+  farmId       String?
+  farm         Farm?     @relation(fields: [farmId], references: [id])
+  refreshToken String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  activities   Activity[]
+  aiSessions   AiChatSession[]
+
+  @@map("users")
+}
+
+// ─── Field (Talhão) ───────────────────────────────────────────
+model Field {
+  id           String    @id @default(uuid())
+  farmId       String
+  farm         Farm      @relation(fields: [farmId], references: [id])
+  name         String
+  area         Float                   // hectares
+  cropType     CropType
+  geometry     Json?                   // GeoJSON Polygon
+  soilType     String?
+  irrigated    Boolean   @default(false)
+  active       Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  activities   Activity[]
+  cycles       ProductionCycle[]
+  harvests     Harvest[]
+  financials   FinancialEntry[]
+
+  @@map("fields")
+}
+
+// ─── Production Cycle ─────────────────────────────────────────
+model ProductionCycle {
+  id                   String      @id @default(uuid())
+  fieldId              String
+  field                Field       @relation(fields: [fieldId], references: [id])
+  cropType             CropType
+  variety              String?
+  plantingDate         DateTime?
+  expectedHarvestDate  DateTime?
+  actualHarvestDate    DateTime?
+  expectedYield        Float?      // kg/ha
+  actualYield          Float?      // kg/ha
+  status               CycleStatus @default(ACTIVE)
+  notes                String?
+  aiAnalysis           Json?
+  createdAt            DateTime    @default(now())
+  updatedAt            DateTime    @updatedAt
+
+  activities   Activity[]
+  harvests     Harvest[]
+  financials   FinancialEntry[]
+
+  @@map("production_cycles")
+}
+
+// ─── Activity ─────────────────────────────────────────────────
+model Activity {
+  id           String       @id @default(uuid())
+  localId      String?                          // ID gerado offline no mobile
+  farmId       String
+  farm         Farm         @relation(fields: [farmId], references: [id])
+  fieldId      String?
+  field        Field?       @relation(fields: [fieldId], references: [id])
+  cycleId      String?
+  cycle        ProductionCycle? @relation(fields: [cycleId], references: [id])
+  operatorId   String
+  operator     User         @relation(fields: [operatorId], references: [id])
+  type         ActivityType
+  description  String
+  date         DateTime
+  area         Float?                           // ha trabalhada
+  photos       String[]     @default([])
+  inputs       Json?                            // ActivityInput[]
+  weather      Json?                            // WeatherSnapshot
+  aiAnalysis   Json?                            // AiAnalysis
+  syncStatus   SyncStatus   @default(SYNCED)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@index([farmId, date])
+  @@index([fieldId])
+  @@index([localId])
+  @@map("activities")
+}
+
+// ─── Input (Insumo) ───────────────────────────────────────────
+model Input {
+  id                 String        @id @default(uuid())
+  farmId             String
+  farm               Farm          @relation(fields: [farmId], references: [id])
+  name               String
+  category           InputCategory
+  unit               String
+  currentStock       Float         @default(0)
+  minStock           Float         @default(0)
+  costPerUnit        Float         @default(0)
+  supplier           String?
+  registrationNumber String?       // Registro MAPA
+  active             Boolean       @default(true)
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  @@map("inputs")
+}
+
+// ─── Harvest ──────────────────────────────────────────────────
+model Harvest {
+  id           String   @id @default(uuid())
+  farmId       String
+  fieldId      String
+  field        Field    @relation(fields: [fieldId], references: [id])
+  cycleId      String
+  cycle        ProductionCycle @relation(fields: [cycleId], references: [id])
+  date         DateTime
+  quantity     Float            // kg
+  area         Float            // ha colhida
+  yieldPerHa   Float            // kg/ha
+  humidity     Float?           // %
+  impurity     Float?           // %
+  salePrice    Float?           // R$/saca ou R$/kg
+  notes        String?
+  createdAt    DateTime @default(now())
+
+  @@map("harvests")
+}
+
+// ─── Financial ────────────────────────────────────────────────
+model FinancialEntry {
+  id           String        @id @default(uuid())
+  farmId       String
+  farm         Farm          @relation(fields: [farmId], references: [id])
+  fieldId      String?
+  field        Field?        @relation(fields: [fieldId], references: [id])
+  cycleId      String?
+  cycle        ProductionCycle? @relation(fields: [cycleId], references: [id])
+  type         FinancialType
+  category     String
+  description  String
+  amount       Float
+  date         DateTime
+  createdAt    DateTime      @default(now())
+
+  @@index([farmId, date])
+  @@map("financial_entries")
+}
+
+// ─── Alert ────────────────────────────────────────────────────
+model Alert {
+  id           String        @id @default(uuid())
+  farmId       String
+  farm         Farm          @relation(fields: [farmId], references: [id])
+  severity     AlertSeverity
+  title        String
+  message      String
+  type         String
+  read         Boolean       @default(false)
+  expiresAt    DateTime?
+  createdAt    DateTime      @default(now())
+
+  @@index([farmId, read])
+  @@map("alerts")
+}
+
+// ─── AI Chat ──────────────────────────────────────────────────
+model AiChatSession {
+  id        String       @id @default(uuid())
+  farmId    String
+  farm      Farm         @relation(fields: [farmId], references: [id])
+  userId    String
+  user      User         @relation(fields: [userId], references: [id])
+  title     String?
+  messages  AiMessage[]
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  @@map("ai_chat_sessions")
+}
+
+model AiMessage {
+  id        String        @id @default(uuid())
+  sessionId String
+  session   AiChatSession @relation(fields: [sessionId], references: [id])
+  role      String        // 'user' | 'assistant'
+  content   String
+  context   String?       // farm context injected
+  createdAt DateTime      @default(now())
+
+  @@map("ai_messages")
+}
